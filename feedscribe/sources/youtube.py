@@ -13,6 +13,7 @@ API_BASE = "https://www.googleapis.com/youtube/v3"
 
 SHORTS_MAX_DURATION_SECONDS = 180
 PLAYLIST_FETCH_LIMIT = 50
+REQUEST_TIMEOUT_SECONDS = 30
 
 _DURATION_RE = re.compile(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$")
 
@@ -45,7 +46,7 @@ class YouTubeSource:
         query = urllib.parse.urlencode({**params, "key": self._api_key})
         url = f"{API_BASE}/{endpoint}?{query}"
         try:
-            with urllib.request.urlopen(url) as response:
+            with urllib.request.urlopen(url, timeout=REQUEST_TIMEOUT_SECONDS) as response:
                 return json.loads(response.read())
         except urllib.error.HTTPError as e:
             raise RuntimeError(f"YouTube API request failed (HTTP {e.code}): {e.read().decode()}")

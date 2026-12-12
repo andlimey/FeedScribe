@@ -50,9 +50,9 @@ channels:
 
 llm:
   models:
-    - google/gemma-4-31b-it:free              # primary (free tier)
-    - qwen/qwen3-next-80b-a3b-instruct:free   # secondary (free tier)
-    - google/gemini-2.5-flash-lite            # fallback ($0.10/1M in)
+    - nvidia/nemotron-3-ultra-550b-a55b:free  # primary (free tier)
+    - google/gemma-4-31b-it:free              # secondary (free tier)
+    - anthropic/claude-haiku-5.5              # paid fallback ($0.10/1M in)
 
 polling:
   max_videos_per_poll: 2
@@ -66,7 +66,10 @@ The `models` list is tried in order — if the primary model fails (rate limit, 
 feedscribe poll                     # check all channels, process new videos
 feedscribe process <url-or-id>      # process a specific video
 feedscribe process <url> --force    # reprocess even if already seen
+feedscribe check-models             # check llm.models still exist on OpenRouter (no API keys needed)
 ```
+
+Every `poll` and `process` run also performs this check automatically: models that no longer exist are skipped, and problems (removed, scheduled for retirement, or a `:free` model that now charges) show up as warnings on the GitHub Actions run. Scheduled polls also send an alert email.
 
 ## On-demand processing from your phone
 

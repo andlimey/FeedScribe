@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from feedscribe.sources.youtube import YouTubeSource, _parse_duration_seconds, PLAYLIST_FETCH_LIMIT
 from feedscribe.config import ChannelConfig
 
@@ -202,3 +202,33 @@ def test_parse_duration_seconds(duration, expected_seconds):
 def test_parse_duration_seconds_rejects_invalid_string():
     with pytest.raises(ValueError):
         _parse_duration_seconds("not-a-duration")
+
+
+def test_api_calls_use_bounded_timeout():
+    from feedscribe.sources import youtube as yt
+
+    response = MagicMock()
+    response.read.return_value = b'{"items": [{"id": "UCabc"}]}'
+    response.__enter__.return_value = response
+    response.__exit__.return_value = False
+    with patch.object(yt.urllib.request, "urlopen", return_value=response) as mock_open:
+        yt.YouTubeSource(api_key="k")._api_get("channels", {"part": "id"})
+
+    timeout = mock_open.call_args.kwargs.get("timeout")
+    assert timeout is not None and 0 < timeout <= 30
+
+
+def test_http_error_message_does_not_leak_api_key():
+    import io
+    import urllib.error
+
+    from feedscribe.sources import youtube as yt
+
+    def raise_http_error(url, **kwargs):
+        raise urllib.error.HTTPError(url, 403, "Forbidden", {}, io.BytesIO(b"quota exceeded"))
+
+    with patch.object(yt.urllib.request, "urlopen", side_effect=raise_http_error):
+        with pytest.raises(RuntimeError) as excinfo:
+            yt.YouTubeSource(api_key="super-secret-key")._api_get("channels", {"part": "id"})
+
+    assert "super-secret-key" not in str(excinfo.value)

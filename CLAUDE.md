@@ -22,6 +22,7 @@ python3 -m pytest tests/test_pipeline.py::test_poll_processes_new_items  # singl
 feedscribe poll                            # check all channels, process new videos
 feedscribe process <url-or-id>             # process a specific video
 feedscribe process <url> --force           # reprocess even if already seen
+feedscribe check-models                    # check llm.models against OpenRouter's catalog (no keys needed)
 ```
 
 There is no configured linter/formatter/type-checker in this repo (no ruff/black/mypy config) — don't
@@ -41,8 +42,17 @@ YouTubeSource.fetch_recent/fetch_by_url → YouTubeTranscriber.fetch → OpenRou
   configured channels and skips already-processed items via `state.is_processed`; `process_url` is the
   same for a single ad-hoc URL, with a `force` override.
 - **`feedscribe/cli.py`** — `_build_pipeline()` is the composition root: loads `.env` and `config.yaml`,
-  reads API keys from environment variables, and constructs all five collaborators. Click commands
-  (`poll`, `process`) are thin wrappers over `Pipeline`.
+  runs the model catalog check (`_check_models`), reads API keys from environment variables, and
+  constructs all five collaborators. Click commands (`poll`, `process`) are thin wrappers over
+  `Pipeline`; `check-models` runs the catalog check alone without touching secrets.
+- **`feedscribe/llm/catalog.py`** — before every run, fetches OpenRouter's public model catalog
+  (no API key) and classifies each `llm.models` entry as `missing` / `expiring` / `no-longer-free` / `ok`.
+  `missing` models are dropped from the list sent to OpenRouter; if none remain the run aborts. Any
+  failure to fetch or trust the catalog (timeout, >8 MiB, bad JSON, <50 entries, off-origin redirect)
+  returns `None` and the run **fails open** with the configured list. Problems are printed as
+  GitHub `::warning::` annotations (`feedscribe/annotations.py`, which escapes `%`/CR/LF so catalog text
+  can't inject workflow commands); only `poll` also sends `EmailNotifier.send_alert` — `process` runs
+  once per queued URL, so emailing there would duplicate alerts.
 - **`feedscribe/config.py`** — Pydantic models for `config.yaml` (`channels`, `llm.models`,
   `polling.max_videos_per_poll`, `state.path`). `llm.models` is an ordered list passed straight through
   to OpenRouter, which handles fallback between models itself (rate limit/outage/content filter) —
@@ -61,7 +71,8 @@ YouTubeSource.fetch_recent/fetch_by_url → YouTubeTranscriber.fetch → OpenRou
   `## Detailed Notes`), sends it via the official `openrouter` SDK's `chat.send(models=[...])`, and
   derives the attachment filename as `{channel}_{snake_case(title)}.md`.
 - **`feedscribe/notifiers/email.py`** — strips the YAML frontmatter before rendering Markdown → HTML
-  (via `markdown-it-py`) for the email body, but the *raw* markdown (frontmatter included) is what gets
+  (via `markdown-it-py`, with **raw HTML disabled** — notes derive from untrusted transcripts, so
+  prompt-injected markup must render as text) for the email body, but the *raw* markdown (frontmatter included) is what gets
   base64-attached as the `.md` file, since that file is meant to be dropped straight into an Obsidian vault.
 - **`feedscribe/state.py`** — `JsonStateStore` is a flat JSON file (`{"processed": [...]}`), rewritten
   in full on every write. No concurrency handling — the GitHub Actions workflows rely on jobs not

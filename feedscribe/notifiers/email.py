@@ -1,4 +1,5 @@
 import base64
+import html
 import re
 
 import resend
@@ -14,7 +15,9 @@ def _strip_frontmatter(content: str) -> str:
 
 def _build_html_email(notes: Notes) -> str:
     body_md = _strip_frontmatter(notes.markdown)
-    md = MarkdownIt(options_update={"linkify": True}).enable("linkify")
+    # Raw HTML is disabled: the notes come from an LLM fed an untrusted transcript, so
+    # prompt injection could otherwise plant live markup (tracking pixels, phishing links).
+    md = MarkdownIt("commonmark", {"html": False, "linkify": True}).enable("linkify")
     body_html = md.render(body_md)
 
     return f"""<!DOCTYPE html>
@@ -42,7 +45,7 @@ def _build_html_email(notes: Notes) -> str:
 </head>
 <body>
   <div class="container">
-    <p class="subtitle">{notes.filename}</p>
+    <p class="subtitle">{html.escape(notes.filename)}</p>
     {body_html}
   </div>
 </body>
@@ -72,5 +75,31 @@ class EmailNotifier:
                         "content": attachment_content,
                     }
                 ],
+            }
+        )
+
+    def send_alert(self, messages: list[str]) -> None:
+        """Email the owner about configured models that need attention.
+
+        Messages may contain text derived from remote data, so every one is HTML-escaped.
+        """
+        items = "\n".join(f"      <li>{html.escape(m)}</li>" for m in messages)
+        body = f"""<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; font-size: 16px; line-height: 1.6; color: #1a1a1a;">
+  <p>FeedScribe's model check found problems with the models listed in <code>llm.models</code> in <code>config.yaml</code>:</p>
+  <ul>
+{items}
+  </ul>
+  <p>Edit <code>llm.models</code> in <code>config.yaml</code> to fix them. This alert repeats on every scheduled poll until they are fixed.</p>
+</body>
+</html>"""
+        resend.Emails.send(
+            {
+                "from": self._from_email,
+                "to": [self._to_email],
+                "subject": f"FeedScribe: {len(messages)} model issue(s) need attention",
+                "html": body,
             }
         )
